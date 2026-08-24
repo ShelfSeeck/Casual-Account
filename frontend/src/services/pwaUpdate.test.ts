@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { checkForAppUpdates, isCheckingUpdate, hasUpdateReady, setSwRegistrationForTest } from './pwaUpdate'
+import * as buildInfo from './buildInfo'
 
-describe('pwaUpdate service', () => {
+describe('pwaUpdate service with /version.json check', () => {
   beforeEach(() => {
     isCheckingUpdate.value = false
     hasUpdateReady.value = false
@@ -21,60 +22,39 @@ describe('pwaUpdate service', () => {
     expect(isCheckingUpdate.value).toBe(false)
   })
 
-  it('returns offline_or_failed when no service worker registration', async () => {
+  it('returns up_to_date when remote version matches local build time', async () => {
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
-    Object.defineProperty(navigator, 'serviceWorker', {
-      value: {
-        getRegistration: vi.fn().mockResolvedValue(null),
-      },
-      configurable: true,
-    })
-    const result = await checkForAppUpdates()
-    expect(result).toBe('offline_or_failed')
-    expect(isCheckingUpdate.value).toBe(false)
-  })
+    vi.spyOn(buildInfo, 'buildTime').mockReturnValue('2026-08-24T19:00:00.000Z')
 
-  it('returns up_to_date when registration updates with no new installing worker', async () => {
-    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
-    const mockUpdate = vi.fn().mockResolvedValue({
-      installing: null,
-      waiting: null,
-    })
-    Object.defineProperty(navigator, 'serviceWorker', {
-      value: {
-        getRegistration: vi.fn().mockResolvedValue({
-          update: mockUpdate,
-        }),
-      },
-      configurable: true,
-    })
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ version: '2026-08-24T19:00:00.000Z' }),
+    } as Response)
 
     const result = await checkForAppUpdates()
-    expect(mockUpdate).toHaveBeenCalled()
     expect(result).toBe('up_to_date')
     expect(isCheckingUpdate.value).toBe(false)
     expect(hasUpdateReady.value).toBe(false)
   })
 
-  it('returns updated and marks updateReady when installing worker is found', async () => {
+  it('returns updated and marks hasUpdateReady when remote version is newer/different', async () => {
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
-    const mockUpdate = vi.fn().mockResolvedValue({
-      installing: { state: 'installing' },
-      waiting: null,
-    })
-    Object.defineProperty(navigator, 'serviceWorker', {
-      value: {
-        getRegistration: vi.fn().mockResolvedValue({
-          update: mockUpdate,
-        }),
-      },
-      configurable: true,
-    })
+    vi.spyOn(buildInfo, 'buildTime').mockReturnValue('2026-08-24T19:00:00.000Z')
+
+    const mockUpdate = vi.fn()
+    setSwRegistrationForTest({
+      update: mockUpdate,
+    } as unknown as ServiceWorkerRegistration)
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ version: '2026-08-24T20:00:00.000Z' }),
+    } as Response)
 
     const result = await checkForAppUpdates()
-    expect(mockUpdate).toHaveBeenCalled()
     expect(result).toBe('updated')
     expect(isCheckingUpdate.value).toBe(false)
     expect(hasUpdateReady.value).toBe(true)
+    expect(mockUpdate).toHaveBeenCalled()
   })
 })

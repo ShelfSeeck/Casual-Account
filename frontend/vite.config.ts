@@ -10,14 +10,37 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const apiTarget = env.CB_API_TARGET || 'http://127.0.0.1:8000'
 
+  const buildTimestamp = new Date().toISOString()
+
   return {
     // 构建时间戳注入：设置页“关于”显示最近构建时间，用于确认 PWA 是否更新到新版。
     // dev 模式下为启动时间，build 时为构建时刻。
     define: {
-      __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+      __BUILD_TIME__: JSON.stringify(buildTimestamp),
     },
     plugins: [
       vue(),
+      {
+        name: 'generate-version-file',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify({ version: buildTimestamp }),
+          })
+        },
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url?.startsWith('/version.json')) {
+              res.setHeader('Content-Type', 'application/json')
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+              res.end(JSON.stringify({ version: buildTimestamp }))
+              return
+            }
+            next()
+          })
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         // 手动在 main.ts 用 virtual:pwa-register 注册，便于监听 controllerchange 提示刷新。
