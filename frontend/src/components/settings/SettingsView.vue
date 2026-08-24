@@ -9,6 +9,7 @@ import { getOrCreateDeviceId } from '../../db/device'
 import { applyTheme, getThemePreference, type ThemePreference } from '../../utils/theme'
 import { mergeCategoryOrders } from '../../utils/categoryReorder'
 import { buildTime } from '../../services/buildInfo'
+import { checkForAppUpdates, isCheckingUpdate } from '../../services/pwaUpdate'
 import {
   getDateRule,
   setDateRule,
@@ -56,6 +57,18 @@ const buildTimeLabel = computed(() => {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 })
+
+async function handleCheckUpdate() {
+  if (isCheckingUpdate.value) return
+  const result = await checkForAppUpdates()
+  if (result === 'updated') {
+    showSuccessToast('检测到新版本，正在更新…')
+  } else if (result === 'up_to_date') {
+    showSuccessToast('当前已是最新版本')
+  } else {
+    showFailToast('检查失败，请检查网络')
+  }
+}
 
 function setTheme(preference: ThemePreference) {
   themePreference.value = preference
@@ -889,7 +902,7 @@ onMounted(async () => {
           </div>
         </section>
 
-        <!-- 组 4：关于（显示最近构建时间，用于确认 PWA 是否已更新） -->
+        <!-- 组 4：关于（显示最近构建时间与手动检查更新） -->
         <section class="md3-list-group" aria-label="关于">
           <div class="md3-list-group-header">关于</div>
           <div class="md3-list-container">
@@ -907,6 +920,28 @@ onMounted(async () => {
                 <span class="md3-mono-text cb-tabular-nums">{{ buildTimeLabel }}</span>
               </div>
             </div>
+
+            <button
+              type="button"
+              class="md3-list-item cb-pressable"
+              aria-label="检查版本更新"
+              :disabled="isCheckingUpdate"
+              @click="handleCheckUpdate"
+            >
+              <div class="md3-list-item-leading" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+                </svg>
+              </div>
+              <div class="md3-list-item-content">
+                <span class="md3-list-item-headline">检查版本更新</span>
+                <span class="md3-list-item-supporting">主动检查并下载最新 PWA 版本</span>
+              </div>
+              <div class="md3-list-item-trailing">
+                <span v-if="isCheckingUpdate" class="md3-action-chip">检查中…</span>
+                <span v-else class="md3-list-item-trailing-arrow" aria-hidden="true">➔</span>
+              </div>
+            </button>
           </div>
         </section>
 

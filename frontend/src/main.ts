@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import Vant from 'vant'
 import 'vant/lib/index.css'
-import { registerSW } from 'virtual:pwa-register'
+import { initPwaUpdater } from './services/pwaUpdate'
 import './styles/design-tokens.css'
 import './style.css'
 import { initTheme } from './utils/theme'
@@ -14,15 +14,8 @@ initTheme()
 // 移动端/PWA 手势与视口防线：阻止二指捏合缩放、多点触控放大、双击放大误触及原生拖拽
 installTouchGuards()
 
-// PWA：注册 Service Worker（autoUpdate 模式，新版本自动 skipWaiting + clientsClaim）。
-registerSW({ immediate: true })
-
-// 新 SW 接管后提示刷新，避免用户一直停留在旧版本。
-navigator.serviceWorker?.addEventListener('controllerchange', () => {
-  if (window.confirm('应用已更新，是否立即刷新？')) {
-    window.location.reload()
-  }
-})
+// PWA：注册 Service Worker 并启用启动即查、切前台检查、在线恢复检查与后台轮询
+initPwaUpdater()
 
 // 申请持久化存储（persistent）：降低 IndexedDB 业务数据被浏览器在
 // 磁盘空间不足时自动清除的风险。best-effort 兜底，失败不阻塞启动；
