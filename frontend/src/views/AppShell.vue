@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { appState } from '../state/appState'
 import TabBar from '../components/navigation/AppTabBar.vue'
 import UndoSnackbar from '../components/common/UndoSnackbar.vue'
@@ -19,6 +19,18 @@ const views = {
 } as const
 
 const currentView = computed(() => views[appState.currentTab.value as keyof typeof views] ?? WorkOrderDesk)
+
+watch(
+  () => appState.currentTab.value,
+  () => {
+    nextTick(() => {
+      const mainEl = document.querySelector('.cb-main-content')
+      if (mainEl) {
+        mainEl.scrollTo({ top: 0, behavior: 'instant' })
+      }
+    })
+  },
+)
 </script>
 
 <template>

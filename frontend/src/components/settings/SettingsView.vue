@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, inject, type ShallowRef } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, inject, watch, type ShallowRef } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import { dragAndDrop, animations, tearDown } from '@formkit/drag-and-drop'
 import { appState } from '../../state/appState'
@@ -37,6 +37,19 @@ type SubPageKey =
   | 'conflicts'
 
 const currentSubPage = ref<SubPageKey>('main')
+
+function resetScrollToTop() {
+  nextTick(() => {
+    const mainEl = document.querySelector('.cb-main-content')
+    if (mainEl) {
+      mainEl.scrollTo({ top: 0, behavior: 'instant' })
+    }
+  })
+}
+
+watch(currentSubPage, () => {
+  resetScrollToTop()
+})
 
 // ==================== 0. 个性化（主题深浅 + 默认录入日期） ====================
 const themePreference = ref<ThemePreference>(getThemePreference())
