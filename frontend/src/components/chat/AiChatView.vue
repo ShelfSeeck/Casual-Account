@@ -926,7 +926,10 @@ watch(
    ========================================================================== */
 .cb-sheet-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--cb-tabbar-height) + env(safe-area-inset-bottom, 0px));
   background: var(--cb-overlay);
   backdrop-filter: blur(2px);
   display: flex;
@@ -942,7 +945,7 @@ watch(
   max-height: 75dvh;
   background: var(--md-sys-color-surface);
   border-radius: var(--md-sys-shape-corner-extra-large) var(--md-sys-shape-corner-extra-large) 0 0;
-  padding: 12px 18px calc(24px + env(safe-area-inset-bottom, 0));
+  padding: 12px 18px 16px;
   display: flex;
   flex-direction: column;
   box-shadow: var(--md-sys-elevation-4);
