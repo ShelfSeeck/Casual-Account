@@ -6,12 +6,17 @@ export const isCheckingUpdate = ref(false)
 export const hasUpdateReady = ref(false)
 
 let swRegistration: ServiceWorkerRegistration | null = null
+let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | null = null
 
 export function setSwRegistrationForTest(reg: ServiceWorkerRegistration | null) {
   swRegistration = reg
 }
 
-export function initPwaUpdater(): () => Promise<void> {
+export function setUpdateSwFnForTest(fn: ((reloadPage?: boolean) => Promise<void>) | null) {
+  updateSwFn = fn
+}
+
+export function initPwaUpdater(): (reloadPage?: boolean) => Promise<void> {
   const updateSW = registerSW({
     immediate: true,
     onRegisteredSW(_swUrl, registration) {
@@ -43,6 +48,8 @@ export function initPwaUpdater(): () => Promise<void> {
     },
   })
 
+  updateSwFn = updateSW
+
   // 新 SW 接管控制权后自动平滑刷新页面
   navigator.serviceWorker?.addEventListener('controllerchange', () => {
     window.location.reload()
@@ -54,8 +61,10 @@ export function initPwaUpdater(): () => Promise<void> {
 /**
  * 手动/自动检查新版本
  * 机制：直接拉取 /version.json 带时间戳参数（彻底绕过 SW 与浏览器磁盘缓存），比对构建版本号
+ * 若发现新版本，主动调用 updateSW(true) 或 registration.update() 并执行页面平滑刷新
  */
-export async function checkForAppUpdates(): Promise<'updated' | 'up_to_date' | 'offline_or_failed'> {
+export async function checkForAppUpdates(options?: { autoReloadOnUpdate?: boolean }): Promise<'updated' | 'up_to_date' | 'offline_or_failed'> {
+  const autoReload = options?.autoReloadOnUpdate ?? true
   if (!navigator.onLine) {
     return 'offline_or_failed'
   }
@@ -83,13 +92,30 @@ export async function checkForAppUpdates(): Promise<'updated' | 'up_to_date' | '
     const remoteVersion = data?.version
     const localVersion = buildTime()
 
-    // 触发 Service Worker 获取新构建的资源
-    if (swRegistration) {
-      void swRegistration.update()
-    }
-
     if (remoteVersion && remoteVersion !== localVersion) {
       hasUpdateReady.value = true
+      // 1. 触发 Service Worker 重新下载与激活
+      if (updateSwFn) {
+        try {
+          await updateSwFn(true)
+        } catch {
+          // ignore
+        }
+      } else if (swRegistration) {
+        try {
+          await swRegistration.update()
+        } catch {
+          // ignore
+        }
+      }
+
+      // 2. 若配置了自动刷新，在延迟给 SW 启动更新后直接重载页面
+      if (autoReload) {
+        setTimeout(() => {
+          window.location.reload()
+        }, 500)
+      }
+
       return 'updated'
     }
 

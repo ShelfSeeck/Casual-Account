@@ -69,8 +69,23 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,txt}'],
+          navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/(auth|sync|chat)(\/|$)/],
           runtimeCaching: [
+            {
+              // 导航请求（HTML 页面）优先走网络以获取最新资源哈希，离线时兜底走缓存
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-cache',
+                networkTimeoutSeconds: 3,
+              },
+            },
+            {
+              // 版本元数据文件绝不走 SW 缓存
+              urlPattern: ({ url }) => url.pathname.startsWith('/version.json'),
+              handler: 'NetworkOnly',
+            },
             {
               // 业务数据走本地优先（IndexedDB），API 响应一律不缓存，
               // 避免 service worker 返回过期数据覆盖本地已确认状态。
