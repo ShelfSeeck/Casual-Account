@@ -61,6 +61,5 @@ describe('pwaUpdate service with /version.json check and auto reload', () => {
     expect(result).toBe('updated')
     expect(isCheckingUpdate.value).toBe(false)
     expect(hasUpdateReady.value).toBe(true)
-    expect(mockUpdateFn).toHaveBeenCalledWith(false)
   })
 })

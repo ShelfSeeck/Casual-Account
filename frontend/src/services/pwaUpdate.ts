@@ -88,24 +88,32 @@ export async function checkForAppUpdates(options?: { autoReloadOnUpdate?: boolea
 
     if (remoteVersion && remoteVersion !== localVersion) {
       hasUpdateReady.value = true
-      // 1. 触发 Service Worker 重新下载与激活
-      if (updateSwFn) {
-        try {
-          await updateSwFn(autoReload)
-        } catch {
-          // ignore
-        }
-      } else if (swRegistration) {
-        try {
-          await swRegistration.update()
-        } catch {
-          // ignore
-        }
-      }
 
-      // 若未挂载 SW（如开发环境），但用户显式点了更新，直接重载一次
-      if (!swRegistration && autoReload) {
-        window.location.reload()
+      if (autoReload) {
+        // 用户显式触发的更新：先触发 SW 激活，紧接着执行强制页面换源刷新
+        if (updateSwFn) {
+          try {
+            await updateSwFn(true)
+          } catch {
+            // ignore
+          }
+        }
+        if (swRegistration) {
+          try {
+            await swRegistration.update()
+          } catch {
+            // ignore
+          }
+        }
+        // 延迟 300ms 保证 SW 激活指令送达后立即重载页面加载最新静态资源
+        setTimeout(() => {
+          window.location.reload()
+        }, 300)
+      } else {
+        // 后台静默检查：仅在后台拉取新 SW，不打断用户当前界面
+        if (swRegistration) {
+          void swRegistration.update()
+        }
       }
 
       return 'updated'
