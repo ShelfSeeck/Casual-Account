@@ -214,23 +214,43 @@ async function confirmBatchPrice() {
         <LedgerFilterBar />
       </header>
 
-      <!-- 动态汇总统计胶囊条（紧凑单行） -->
-      <div class="cb-summary-compact-strip cb-tabular-nums" role="status" aria-label="数据汇总">
-        <div class="cb-sum-left">
-          <span class="cb-sum-item">
-            共 <strong class="cb-sum-strong">{{ appState.ledgerSummary.value.totalCount }}</strong> 笔
-          </span>
-          <span class="cb-sum-dot">·</span>
-          <span class="cb-sum-item">
-            <strong class="cb-sum-strong">{{ appState.ledgerSummary.value.totalPieces.toLocaleString() }}</strong> 件
-          </span>
-          <span v-if="appState.ledgerSummary.value.unpricedCount > 0" class="cb-unpriced-flag">
+      <!-- 动态汇总统计栏 (M3 Surface Container，明暗模式高可读性) -->
+      <div class="cb-summary-strip" role="status" aria-label="数据汇总">
+        <!-- 左侧固定：共 X 笔 -->
+        <div class="cb-sum-fixed-left">
+          <span class="cb-sum-label">共</span>
+          <strong class="cb-sum-num cb-tabular-nums">{{ appState.ledgerSummary.value.totalCount }}</strong>
+          <span class="cb-sum-label">笔</span>
+        </div>
+
+        <!-- 中间横向平滑滚动区：多单位明细独立统计 -->
+        <div class="cb-sum-scroll-center">
+          <template v-if="appState.ledgerSummary.value.unitList && appState.ledgerSummary.value.unitList.length > 0">
+            <span
+              v-for="u in appState.ledgerSummary.value.unitList"
+              :key="u.unit"
+              class="cb-sum-unit-pill"
+            >
+              <strong class="cb-sum-num cb-tabular-nums">{{ u.totalQty.toLocaleString() }}</strong>
+              <span class="cb-sum-unit-text">{{ u.unit }}</span>
+            </span>
+          </template>
+          <template v-else>
+            <span class="cb-sum-unit-pill">
+              <strong class="cb-sum-num cb-tabular-nums">0</strong>
+              <span class="cb-sum-unit-text">件</span>
+            </span>
+          </template>
+
+          <span v-if="appState.ledgerSummary.value.unpricedCount > 0" class="cb-sum-unpriced-pill">
             ({{ appState.ledgerSummary.value.unpricedCount }}单待定)
           </span>
         </div>
-        <div class="cb-sum-right">
+
+        <!-- 右侧固定：合计金额 -->
+        <div class="cb-sum-fixed-right">
           <span class="cb-sum-money-label">合计:</span>
-          <span class="cb-sum-money-val">¥{{ appState.ledgerSummary.value.totalAmountYuan }}</span>
+          <span class="cb-sum-money-val cb-tabular-nums">¥{{ appState.ledgerSummary.value.totalAmountYuan }}</span>
         </div>
       </div>
 
@@ -244,9 +264,11 @@ async function confirmBatchPrice() {
             class="cb-reset-filter-btn cb-pressable"
             @click="
               appState.ledgerFilters.customerId = null;
+              appState.ledgerFilters.customerIds = [];
               appState.ledgerFilters.categoryName = null;
+              appState.ledgerFilters.categorySelections = [];
               appState.ledgerFilters.searchKeyword = '';
-              appState.ledgerFilters.datePreset = 'today';
+              appState.ledgerFilters.datePreset = 'all';
             "
           >
             重置筛选
@@ -433,58 +455,110 @@ async function confirmBatchPrice() {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* 紧凑汇总横条 (M3 Tonal Surface Container Highest) */
-.cb-summary-compact-strip {
+/* 汇总统计栏 (高度 54px，M3 Surface Container，明暗模式高对比度可读) */
+.cb-summary-strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  background: var(--md-sys-color-on-surface);
-  color: var(--md-sys-color-surface);
-  padding: 8px 16px;
-  box-shadow: var(--md-sys-elevation-1);
+  height: 54px;
+  background: var(--md-sys-color-surface-container);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding: 0 16px;
+  gap: 12px;
+  box-sizing: border-box;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-.cb-sum-left {
+/* 左侧固定：共 X 笔 */
+.cb-sum-fixed-left {
   display: flex;
   align-items: baseline;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--md-sys-color-outline-variant);
+  gap: 3px;
+  flex-shrink: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.cb-sum-strong {
+.cb-sum-num {
   font-family: var(--cb-font-numeric);
-  color: var(--cb-surface);
+  font-size: 19px;
   font-weight: 800;
-  font-size: 15px;
+  color: var(--md-sys-color-on-surface);
+  line-height: 1;
 }
 
-.cb-sum-dot {
+.cb-sum-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* 中间横向滚动区：单位明细列表 */
+.cb-sum-scroll-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0;
+}
+.cb-sum-scroll-center::-webkit-scrollbar {
+  display: none;
+}
+
+.cb-sum-unit-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 4px 10px;
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cb-sum-unit-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.cb-sum-unpriced-pill {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface-container-low);
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.cb-unpriced-flag {
-  font-family: var(--cb-font-numeric);
-  font-size: 11px;
-  color: var(--cb-status-warning-text);
-}
-
-.cb-sum-right {
+/* 右侧固定：合计金额 */
+.cb-sum-fixed-right {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .cb-sum-money-label {
-  font-size: 11px;
-  color: var(--md-sys-color-outline-variant);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .cb-sum-money-val {
   font-family: var(--cb-font-numeric);
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 800;
   color: var(--cb-status-success-text);
+  line-height: 1;
+  letter-spacing: -0.2px;
 }
 
 /* 主体列表 */

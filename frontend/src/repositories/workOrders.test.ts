@@ -152,6 +152,45 @@ describe('WorkOrdersRepository.query（§5.8.1）', () => {
     expect((await repo.query({ limit: 2, offset: 0 })).map((o) => o.syncId)).toEqual(['sync-b', 'sync-c'])
     expect((await repo.query({ limit: 2, offset: 1 })).map((o) => o.syncId)).toEqual(['sync-c', 'sync-a'])
   })
+
+  it('customers 多客户复合条件：id 与补充键（编号/名称）任一命中即匹配', async () => {
+    // id 2（李四）+ extraKeys 命中张三的旧编号 001
+    const list = await repo.query({ customers: { customerIds: [2], extraKeys: ['001'] } })
+    expect(list.map((o) => o.syncId).sort()).toEqual(['sync-a', 'sync-b', 'sync-c'])
+    // 仅 id
+    expect((await repo.query({ customers: { customerIds: [2] } })).map((o) => o.syncId)).toEqual(['sync-b'])
+  })
+
+  it('categorySelections 大类整选与指定小类层级过滤', async () => {
+    // 整选洗水大类 → 全部小类
+    const whole = await repo.query({
+      categorySelections: [{ categoryName: '洗水', subcategoryNames: [] }],
+    })
+    expect(whole.map((o) => o.syncId).sort()).toEqual(['sync-a', 'sync-b'])
+    // 只选洗水/单洗小类
+    const specific = await repo.query({
+      categorySelections: [{ categoryName: '洗水', subcategoryNames: ['单洗'] }],
+    })
+    expect(specific.map((o) => o.syncId)).toEqual(['sync-a'])
+    // 多选项并集：刷毛背心 + 洗水单洗
+    const multi = await repo.query({
+      categorySelections: [
+        { categoryName: '刷毛', subcategoryNames: ['背心'] },
+        { categoryName: '洗水', subcategoryNames: ['单洗'] },
+      ],
+    })
+    expect(multi.map((o) => o.syncId).sort()).toEqual(['sync-a', 'sync-c'])
+  })
+
+  it('dateFrom/dateTo 闭区间与其他条件交集生效', async () => {
+    const list = await repo.query({
+      dateFrom: '2026-08-09',
+      dateTo: '2026-08-09',
+      serviceCategory: '洗水',
+      isCompleted: true,
+    })
+    expect(list.map((o) => o.syncId)).toEqual(['sync-b'])
+  })
 })
 
 describe('WorkOrdersRepository.summarize（§5.8.1）', () => {

@@ -424,7 +424,9 @@ function goLedger(entry: ConflictEntry) {
   appState.setTab('ledger')
   appState.ledgerFilters.datePreset = 'all'
   appState.ledgerFilters.customerId = order?.customerId ?? null
+  appState.ledgerFilters.customerIds = []
   appState.ledgerFilters.categoryName = null
+  appState.ledgerFilters.categorySelections = []
   appState.ledgerFilters.searchKeyword = ''
   emit('back')
 }

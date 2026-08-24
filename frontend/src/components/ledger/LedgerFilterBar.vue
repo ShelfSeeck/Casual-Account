@@ -3,8 +3,9 @@ import { ref, computed } from 'vue'
 import { appState } from '../../state/appState'
 import { localDateToday, shiftLocalDate } from '../../utils/localDate'
 
-const showSearchInput = ref(false)
-const showDateRangeModal = ref(false)
+const showDateRangeDrawer = ref(false)
+const showCustomerDrawer = ref(false)
+const showCategoryDrawer = ref(false)
 
 const today = computed(() => localDateToday())
 const tempStartDate = ref(today.value)
@@ -12,6 +13,11 @@ const tempEndDate = ref(today.value)
 
 const startDateInputRef = ref<HTMLInputElement | null>(null)
 const endDateInputRef = ref<HTMLInputElement | null>(null)
+
+const tempCustomerIds = ref<number[]>([])
+const customerDrawerSearch = ref('')
+const tempCategorySelections = ref<CategoryTempSelection[]>([])
+const expandedCategoryName = ref<string | null>(null)
 
 function triggerDatePicker(input: HTMLInputElement | null) {
   if (!input) return
@@ -27,25 +33,45 @@ function triggerDatePicker(input: HTMLInputElement | null) {
 }
 
 const datePresets = [
+  { key: 'all', label: '全部' },
   { key: 'today', label: '今天' },
   { key: 'yesterday', label: '昨天' },
   { key: 'this_week', label: '本周' },
   { key: 'this_month', label: '本月' },
-  { key: 'all', label: '全部' },
 ] as const
 
-const quickRanges = computed(() => [
-  { label: '近3天', start: shiftLocalDate(today.value, -2), end: today.value },
-  { label: '近7天', start: shiftLocalDate(today.value, -6), end: today.value },
-  { label: '近30天', start: shiftLocalDate(today.value, -29), end: today.value },
-  { label: `${Number(today.value.slice(5, 7))}月上旬`, start: `${today.value.slice(0, 7)}-01`, end: `${today.value.slice(0, 7)}-10` },
-])
+function getLastMonthRange(currentDateStr: string): { start: string; end: string } {
+  const [yearStr, monthStr] = currentDateStr.split('-')
+  let year = parseInt(yearStr, 10)
+  let month = parseInt(monthStr, 10) - 1
+  if (month === 0) {
+    month = 12
+    year -= 1
+  }
+  const lastDay = new Date(year, month, 0).getDate()
+  const mStr = String(month).padStart(2, '0')
+  return {
+    start: `${year}-${mStr}-01`,
+    end: `${year}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
+const quickRanges = computed(() => {
+  const lm = getLastMonthRange(today.value)
+  return [
+    { label: '近一周', start: shiftLocalDate(today.value, -6), end: today.value },
+    { label: '近一月', start: shiftLocalDate(today.value, -29), end: today.value },
+    { label: '上月', start: lm.start, end: lm.end },
+    { label: '近半年', start: shiftLocalDate(today.value, -182), end: today.value },
+    { label: '近一年', start: shiftLocalDate(today.value, -365), end: today.value },
+  ]
+})
 
 const customDateLabel = computed(() => {
   if (appState.ledgerFilters.datePreset === 'custom') {
-    const s = appState.ledgerFilters.customStartDate.slice(5)
-    const e = appState.ledgerFilters.customEndDate.slice(5)
-    return `${s} ~ ${e}`
+    const s = appState.ledgerFilters.customStartDate.slice(5).replace('-', '/')
+    const e = appState.ledgerFilters.customEndDate.slice(5).replace('-', '/')
+    return `${s}~${e}`
   }
   return '区间'
 })
@@ -54,7 +80,7 @@ function selectDate(key: typeof datePresets[number]['key']) {
   appState.ledgerFilters.datePreset = key
 }
 
-function openDateRangeModal() {
+function openDateRangeDrawer() {
   if (appState.ledgerFilters.datePreset === 'custom') {
     tempStartDate.value = appState.ledgerFilters.customStartDate
     tempEndDate.value = appState.ledgerFilters.customEndDate
@@ -62,7 +88,7 @@ function openDateRangeModal() {
     tempStartDate.value = today.value
     tempEndDate.value = today.value
   }
-  showDateRangeModal.value = true
+  showDateRangeDrawer.value = true
 }
 
 function applyQuickRange(start: string, end: string) {
@@ -78,38 +104,179 @@ function confirmDateRange() {
   appState.ledgerFilters.customStartDate = tempStartDate.value
   appState.ledgerFilters.customEndDate = tempEndDate.value
   appState.ledgerFilters.datePreset = 'custom'
-  showDateRangeModal.value = false
+  showDateRangeDrawer.value = false
 }
 
-function selectCustomer(id: number | null) {
-  appState.ledgerFilters.customerId = id
+// ---------- 客户实体抽屉逻辑（按当前日期解析有效编号+简称） ----------
+const activeDateRef = computed(() => {
+  const p = appState.ledgerFilters.datePreset
+  if (p === 'today') return today.value
+  if (p === 'yesterday') return shiftLocalDate(today.value, -1)
+  if (p === 'custom' && appState.ledgerFilters.customEndDate) {
+    return appState.ledgerFilters.customEndDate
+  }
+  return today.value
+})
+
+interface CustomerDrawerItem {
+  customerId: number
+  canonicalName: string
+  hasValidMapping: boolean
+  effectiveCode: string
+  effectiveDisplayName: string
 }
 
-function selectCategory(name: string | null) {
-  appState.ledgerFilters.categoryName = name
+const customerDrawerItems = computed<CustomerDrawerItem[]>(() => {
+  const refDate = activeDateRef.value
+  const entities = appState.customerEntities
+
+  return entities.map((entity) => {
+    // 找到在 refDate 下有效的映射
+    let matchedMapping = entity.mappings.find(
+      (m) => m.validFrom <= refDate && (m.validTo === null || m.validTo >= refDate)
+    )
+    // 若在“全部日期”或未找到，尝试取当前无截止日期的有效映射，或最新一条映射
+    if (!matchedMapping) {
+      matchedMapping = entity.mappings.find((m) => m.validTo === null) || entity.mappings[entity.mappings.length - 1]
+    }
+
+    if (matchedMapping) {
+      return {
+        customerId: entity.customerId,
+        canonicalName: entity.canonicalName,
+        hasValidMapping: true,
+        effectiveCode: matchedMapping.customerCode,
+        effectiveDisplayName: matchedMapping.customerName,
+      }
+    }
+
+    return {
+      customerId: entity.customerId,
+      canonicalName: entity.canonicalName,
+      hasValidMapping: false,
+      effectiveCode: '',
+      effectiveDisplayName: entity.canonicalName,
+    }
+  })
+})
+
+const filteredDrawerCustomers = computed(() => {
+  const q = customerDrawerSearch.value.trim().toLowerCase()
+  if (!q) return customerDrawerItems.value
+  return customerDrawerItems.value.filter((item) => {
+    if (item.canonicalName.toLowerCase().includes(q)) return true
+    if (item.effectiveCode.toLowerCase().includes(q)) return true
+    if (item.effectiveDisplayName.toLowerCase().includes(q)) return true
+    // 也可以比对该客户实体的任意历史编号与简称
+    const entity = appState.customerEntities.find((e) => e.customerId === item.customerId)
+    if (entity) {
+      return entity.mappings.some(
+        (m) => m.customerCode.toLowerCase().includes(q) || m.customerName.toLowerCase().includes(q)
+      )
+    }
+    return false
+  })
+})
+
+function openCustomerDrawer() {
+  tempCustomerIds.value = [...appState.ledgerFilters.customerIds]
+  customerDrawerSearch.value = ''
+  showCustomerDrawer.value = true
+}
+
+function toggleCustomerInTemp(id: number) {
+  if (tempCustomerIds.value.includes(id)) {
+    tempCustomerIds.value = tempCustomerIds.value.filter((i) => i !== id)
+  } else {
+    tempCustomerIds.value = [...tempCustomerIds.value, id]
+  }
+}
+
+function selectAllCustomers() {
+  tempCustomerIds.value = customerDrawerItems.value.map((c) => c.customerId)
+}
+
+function clearTempCustomers() {
+  tempCustomerIds.value = []
+}
+
+function confirmCustomerFilter() {
+  appState.ledgerFilters.customerIds = [...tempCustomerIds.value]
+  appState.ledgerFilters.customerId = null
+  showCustomerDrawer.value = false
+}
+
+// ---------- 品类抽屉逻辑（大类+小类层级多选；subcategoryNames 空 = 整选大类） ----------
+interface CategoryTempSelection {
+  categoryName: string
+  subcategoryNames: string[]
+}
+
+function openCategoryDrawer() {
+  tempCategorySelections.value = appState.ledgerFilters.categorySelections.map((s) => ({
+    categoryName: s.categoryName,
+    subcategoryNames: [...s.subcategoryNames],
+  }))
+  expandedCategoryName.value = null
+  showCategoryDrawer.value = true
+}
+
+function isCategorySelected(name: string): boolean {
+  return tempCategorySelections.value.some((s) => s.categoryName === name)
+}
+
+function toggleCategoryInTemp(name: string) {
+  if (isCategorySelected(name)) {
+    tempCategorySelections.value = tempCategorySelections.value.filter((s) => s.categoryName !== name)
+  } else {
+    tempCategorySelections.value = [...tempCategorySelections.value, { categoryName: name, subcategoryNames: [] }]
+  }
+}
+
+function toggleSubcategoryInTemp(categoryName: string, subName: string) {
+  const sel = tempCategorySelections.value.find((s) => s.categoryName === categoryName)
+  if (!sel) return
+  if (sel.subcategoryNames.includes(subName)) {
+    sel.subcategoryNames = sel.subcategoryNames.filter((n) => n !== subName)
+  } else {
+    sel.subcategoryNames = [...sel.subcategoryNames, subName]
+  }
+}
+
+function isSubcategorySelected(categoryName: string, subName: string): boolean {
+  const sel = tempCategorySelections.value.find((s) => s.categoryName === categoryName)
+  return sel ? sel.subcategoryNames.includes(subName) : false
+}
+
+function expandCategory(name: string) {
+  expandedCategoryName.value = expandedCategoryName.value === name ? null : name
+}
+
+function selectAllCategories() {
+  tempCategorySelections.value = appState.activeCategories.map((c) => ({
+    categoryName: c.name,
+    subcategoryNames: [],
+  }))
+}
+
+function clearTempCategories() {
+  tempCategorySelections.value = []
+}
+
+function confirmCategoryFilter() {
+  appState.ledgerFilters.categorySelections = tempCategorySelections.value.map((s) => ({
+    categoryName: s.categoryName,
+    subcategoryNames: [...s.subcategoryNames],
+  }))
+  appState.ledgerFilters.categoryName = null
+  showCategoryDrawer.value = false
 }
 </script>
 
 <template>
   <div class="cb-filter-bar">
-    <!-- 第 1 行：【搜索按钮】+【中间常用日期】+【右侧查区间按钮】 -->
+    <!-- 第 1 行：【常用日期胶囊通栏】+【右侧查区间按钮】 -->
     <div class="cb-filter-row-top">
-      <!-- 搜索展开按键（左侧） -->
-      <button
-        type="button"
-        class="cb-search-trigger-btn cb-pressable"
-        :class="{ 'cb-search-trigger-btn--active': showSearchInput || appState.ledgerFilters.searchKeyword }"
-        aria-label="展开搜索框"
-        title="搜索工单"
-        @click="showSearchInput = !showSearchInput"
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-      </button>
-
-      <!-- 中间常用日期横滑胶囊 -->
       <div class="cb-date-scroll-row" role="tablist" aria-label="常用日期筛选">
         <button
           v-for="d in datePresets"
@@ -125,7 +292,6 @@ function selectCategory(name: string | null) {
         </button>
       </div>
 
-      <!-- 右侧查区间大按钮（同排显眼位置） -->
       <button
         type="button"
         class="cb-range-trigger-btn cb-pressable"
@@ -133,9 +299,9 @@ function selectCategory(name: string | null) {
         role="tab"
         :aria-selected="appState.ledgerFilters.datePreset === 'custom'"
         aria-label="自定义日期区间查询"
-        @click="openDateRangeModal"
+        @click="openDateRangeDrawer"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
           <line x1="16" y1="2" x2="16" y2="6"></line>
           <line x1="8" y1="2" x2="8" y2="6"></line>
@@ -146,193 +312,326 @@ function selectCategory(name: string | null) {
       </button>
     </div>
 
-    <!-- 展开的搜索框（当点击搜索按钮时展示） -->
-    <div v-if="showSearchInput" class="cb-search-box-wrap">
-      <input
-        v-model="appState.ledgerFilters.searchKeyword"
-        type="text"
-        placeholder="搜索客户编号、简称、品类…"
-        class="cb-search-input"
-        autocomplete="off"
-        spellcheck="false"
-        aria-label="按关键词搜索单据"
-      />
+    <!-- 第 2 行：【客户多选入口】+【品类多选入口】（MD3 Filter Chips） -->
+    <div class="cb-filter-row-actions">
       <button
-        v-if="appState.ledgerFilters.searchKeyword"
         type="button"
-        class="cb-search-clear"
-        aria-label="清空搜索"
-        @click="appState.ledgerFilters.searchKeyword = ''"
+        class="cb-filter-action-chip cb-pressable"
+        :class="{ 'cb-filter-action-chip--active': appState.ledgerFilters.customerIds.length > 0 }"
+        aria-label="选择客户筛选"
+        @click="openCustomerDrawer"
       >
-        ✕
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        <span class="cb-action-chip-label">
+          {{ appState.ledgerFilters.customerIds.length === 0 ? '客户筛选 (全部)' : `客户 (已选 ${appState.ledgerFilters.customerIds.length} 位)` }}
+        </span>
+        <span class="cb-chip-arrow" aria-hidden="true">▾</span>
+      </button>
+
+      <button
+        type="button"
+        class="cb-filter-action-chip cb-pressable"
+        :class="{ 'cb-filter-action-chip--active': appState.ledgerFilters.categorySelections.length > 0 }"
+        aria-label="选择品类筛选"
+        @click="openCategoryDrawer"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+          <line x1="7" y1="7" x2="7.01" y2="7"></line>
+        </svg>
+        <span class="cb-action-chip-label">
+          {{ appState.ledgerFilters.categorySelections.length === 0 ? '品类筛选 (全部)' : `品类 (已选 ${appState.ledgerFilters.categorySelections.length} 种)` }}
+        </span>
+        <span class="cb-chip-arrow" aria-hidden="true">▾</span>
       </button>
     </div>
 
-    <!-- 第 2 行：纯客户选择行（通栏横向滑动，大触控气泡） -->
-    <div class="cb-cust-full-row">
-      <div class="cb-cust-bubbles-scroll" role="radiogroup" aria-label="按客户筛选">
-        <button
-          type="button"
-          class="cb-filter-bubble cb-pressable"
-          :class="{ 'cb-filter-bubble--active': appState.ledgerFilters.customerId === null }"
-          role="radio"
-          :aria-checked="appState.ledgerFilters.customerId === null"
-          @click="selectCustomer(null)"
-        >
-          全部客户
-        </button>
-        <button
-          v-for="c in appState.customers"
-          :key="c.customerId"
-          type="button"
-          class="cb-filter-bubble cb-pressable"
-          :class="{ 'cb-filter-bubble--active': appState.ledgerFilters.customerId === c.customerId }"
-          role="radio"
-          :aria-checked="appState.ledgerFilters.customerId === c.customerId"
-          @click="selectCustomer(c.customerId)"
-        >
-          <span class="cb-bubble-code">{{ c.code }}</span>
-          <span>{{ c.displayName }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- 第 3 行：服务品类选择行（通栏横向滑动，M3 药丸） -->
-    <div v-if="appState.activeCategories.length > 0" class="cb-category-full-row">
-      <div class="cb-category-pills-scroll" role="radiogroup" aria-label="按品类筛选">
-        <button
-          type="button"
-          class="cb-category-pill cb-pressable"
-          :class="{ 'cb-category-pill--active': appState.ledgerFilters.categoryName === null }"
-          role="radio"
-          :aria-checked="appState.ledgerFilters.categoryName === null"
-          @click="selectCategory(null)"
-        >
-          全部品类
-        </button>
-        <button
-          v-for="cat in appState.activeCategories"
-          :key="cat.syncId"
-          type="button"
-          class="cb-category-pill cb-pressable"
-          :class="{ 'cb-category-pill--active': appState.ledgerFilters.categoryName === cat.name }"
-          role="radio"
-          :aria-checked="appState.ledgerFilters.categoryName === cat.name"
-          @click="selectCategory(cat.name)"
-        >
-          {{ cat.name }}
-        </button>
-      </div>
-    </div>
-
-    <!-- 自定义日期区间选择抽屉模态框 (M3 Modal Bottom Sheet) -->
-    <div
-      v-if="showDateRangeModal"
-      class="cb-date-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="选择自定义日期区间"
-      @click.self="showDateRangeModal = false"
-    >
-      <div class="cb-date-modal-sheet">
-        <div class="cb-date-sheet-handle">
-          <div class="cb-date-handle-bar"></div>
-        </div>
-
-        <div class="cb-date-sheet-header">
-          <div class="cb-date-sheet-title-group">
-            <h2 class="cb-date-sheet-title">自定义日期区间</h2>
-            <span class="cb-date-sheet-sub">支持按起始与截止日期精确查账</span>
-          </div>
-          <button
-            type="button"
-            class="cb-date-sheet-close"
-            aria-label="关闭日期区间选择"
-            @click="showDateRangeModal = false"
-          >
-            ✕
-          </button>
-        </div>
-
-        <!-- 快捷区间胶囊 -->
-        <div class="cb-quick-ranges-wrap">
-          <span class="cb-quick-ranges-label">常用区间：</span>
-          <div class="cb-quick-ranges-scroll">
+    <!-- 1. 自定义日期区间抽屉 (M3 Bottom Sheet) -->
+    <Transition name="cb-sheet">
+      <div
+        v-if="showDateRangeDrawer"
+        class="cb-sheet-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择自定义日期区间"
+        @click.self="showDateRangeDrawer = false"
+      >
+        <div class="cb-sheet-drawer">
+          <div class="m3-sheet-handle-pill" aria-hidden="true"></div>
+          <div class="cb-sheet-drawer-header">
+            <h2 class="cb-sheet-drawer-title">自定义日期区间</h2>
             <button
-              v-for="r in quickRanges"
-              :key="r.label"
               type="button"
-              class="cb-quick-range-chip cb-pressable"
-              :class="{ 'cb-quick-range-chip--active': tempStartDate === r.start && tempEndDate === r.end }"
-              @click="applyQuickRange(r.start, r.end)"
+              class="cb-sheet-drawer-close"
+              aria-label="关闭日期区间选择"
+              @click="showDateRangeDrawer = false"
+            >✕</button>
+          </div>
+
+          <div class="cb-quick-ranges-wrap">
+            <span class="cb-quick-ranges-label">常用区间：</span>
+            <div class="cb-quick-ranges-scroll">
+              <button
+                v-for="r in quickRanges"
+                :key="r.label"
+                type="button"
+                class="cb-quick-range-chip cb-pressable"
+                :class="{ 'cb-quick-range-chip--active': tempStartDate === r.start && tempEndDate === r.end }"
+                @click="applyQuickRange(r.start, r.end)"
+              >
+                {{ r.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="cb-range-pickers-grid">
+            <div
+              class="cb-picker-card cb-pressable"
+              role="button"
+              tabindex="0"
+              aria-label="选择起始日期"
+              @click="triggerDatePicker(startDateInputRef)"
+              @keydown.enter="triggerDatePicker(startDateInputRef)"
             >
-              {{ r.label }}
+              <label class="cb-picker-label">起始日期</label>
+              <input
+                ref="startDateInputRef"
+                v-model="tempStartDate"
+                type="date"
+                class="cb-native-date-input cb-tabular-nums"
+                aria-label="筛选起始日期"
+              />
+            </div>
+
+            <div class="cb-picker-arrow" aria-hidden="true">➔</div>
+
+            <div
+              class="cb-picker-card cb-pressable"
+              role="button"
+              tabindex="0"
+              aria-label="选择截止日期"
+              @click="triggerDatePicker(endDateInputRef)"
+              @keydown.enter="triggerDatePicker(endDateInputRef)"
+            >
+              <label class="cb-picker-label">截止日期</label>
+              <input
+                ref="endDateInputRef"
+                v-model="tempEndDate"
+                type="date"
+                class="cb-native-date-input cb-tabular-nums"
+                aria-label="筛选截止日期"
+              />
+            </div>
+          </div>
+
+          <div class="cb-sheet-actions">
+            <button
+              type="button"
+              class="cb-sheet-btn-secondary cb-pressable"
+              aria-label="重置为今天"
+              @click="applyQuickRange(today, today)"
+            >
+              设为今日
+            </button>
+            <button
+              type="button"
+              class="cb-sheet-btn-primary cb-pressable"
+              aria-label="确认筛选该日期区间"
+              @click="confirmDateRange"
+            >
+              确认查询该区间
             </button>
           </div>
         </div>
+      </div>
+    </Transition>
 
-        <!-- 区间段日期选择框（大字号思源宋体输入框，直接唤起手机原生日期选择器） -->
-        <div class="cb-range-pickers-grid">
-          <div
-            class="cb-picker-card cb-pressable"
-            role="button"
-            tabindex="0"
-            aria-label="选择起始日期"
-            @click="triggerDatePicker(startDateInputRef)"
-            @keydown.enter="triggerDatePicker(startDateInputRef)"
-          >
-            <label class="cb-picker-label">起始日期</label>
+    <!-- 2. 客户多选抽屉 (M3 Bottom Sheet) -->
+    <Transition name="cb-sheet">
+      <div
+        v-if="showCustomerDrawer"
+        class="cb-sheet-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="按客户多选筛选"
+        @click.self="showCustomerDrawer = false"
+      >
+        <div class="cb-sheet-drawer">
+          <div class="m3-sheet-handle-pill" aria-hidden="true"></div>
+          <div class="cb-sheet-drawer-header">
+            <div class="cb-drawer-header-left">
+              <h2 class="cb-sheet-drawer-title">按客户筛选 (可多选)</h2>
+              <span class="cb-drawer-subtitle">已选 {{ tempCustomerIds.length }} 位客户</span>
+            </div>
+            <button
+              type="button"
+              class="cb-sheet-drawer-close"
+              aria-label="关闭"
+              @click="showCustomerDrawer = false"
+            >✕</button>
+          </div>
+
+          <div class="cb-sheet-search-wrap">
             <input
-              ref="startDateInputRef"
-              v-model="tempStartDate"
-              type="date"
-              class="cb-native-date-input cb-tabular-nums"
-              aria-label="筛选起始日期"
+              v-model="customerDrawerSearch"
+              type="text"
+              placeholder="搜索编号、简称或全称…"
+              class="cb-sheet-search-field"
+              autocomplete="off"
+              spellcheck="false"
             />
           </div>
 
-          <div class="cb-picker-arrow" aria-hidden="true">➔</div>
-
-          <div
-            class="cb-picker-card cb-pressable"
-            role="button"
-            tabindex="0"
-            aria-label="选择截止日期"
-            @click="triggerDatePicker(endDateInputRef)"
-            @keydown.enter="triggerDatePicker(endDateInputRef)"
-          >
-            <label class="cb-picker-label">截止日期</label>
-            <input
-              ref="endDateInputRef"
-              v-model="tempEndDate"
-              type="date"
-              class="cb-native-date-input cb-tabular-nums"
-              aria-label="筛选截止日期"
-            />
+          <div class="cb-drawer-quick-row">
+            <button type="button" class="cb-drawer-text-btn cb-pressable" @click="selectAllCustomers">全选</button>
+            <button type="button" class="cb-drawer-text-btn cb-pressable" @click="clearTempCustomers">清空选择</button>
           </div>
-        </div>
 
-        <!-- 底部确认操作栏 -->
-        <div class="cb-date-modal-actions">
-          <button
-            type="button"
-            class="cb-date-reset-btn cb-pressable"
-            aria-label="重置为今天"
-            @click="applyQuickRange(today, today)"
-          >
-            设为今日
-          </button>
-          <button
-            type="button"
-            class="cb-date-confirm-btn cb-pressable"
-            aria-label="确认筛选该日期区间"
-            @click="confirmDateRange"
-          >
-            确认查询该区间
-          </button>
+          <div class="cb-sheet-options-list" role="listbox">
+            <button
+              v-for="c in filteredDrawerCustomers"
+              :key="c.customerId"
+              type="button"
+              class="cb-sheet-option-item cb-pressable"
+              :class="{ 'cb-sheet-option-item--active': tempCustomerIds.includes(c.customerId) }"
+              role="option"
+              :aria-selected="tempCustomerIds.includes(c.customerId)"
+              @click="toggleCustomerInTemp(c.customerId)"
+            >
+              <div class="cb-option-left-group">
+                <span class="cb-checkbox-box" aria-hidden="true">
+                  <svg v-if="tempCustomerIds.includes(c.customerId)" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </span>
+                <span v-if="c.hasValidMapping" class="cb-option-code-pill">{{ c.effectiveCode }}</span>
+                <span class="cb-option-name-title">{{ c.effectiveDisplayName }}</span>
+              </div>
+              <span v-if="c.canonicalName && c.canonicalName !== c.effectiveDisplayName" class="cb-option-fullname">
+                {{ c.canonicalName }}
+              </span>
+            </button>
+          </div>
+
+          <div class="cb-sheet-actions">
+            <button
+              type="button"
+              class="cb-sheet-btn-secondary cb-pressable"
+              @click="clearTempCustomers"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              class="cb-sheet-btn-primary cb-pressable"
+              @click="confirmCustomerFilter"
+            >
+              {{ tempCustomerIds.length === 0 ? '查看全部客户' : `确定 (${tempCustomerIds.length})` }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
+
+    <Transition name="cb-sheet">
+      <div
+        v-if="showCategoryDrawer"
+        class="cb-sheet-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="按品类多选筛选"
+        @click.self="showCategoryDrawer = false"
+      >
+        <div class="cb-sheet-drawer">
+          <div class="m3-sheet-handle-pill" aria-hidden="true"></div>
+          <div class="cb-sheet-drawer-header">
+            <div class="cb-drawer-header-left">
+              <h2 class="cb-sheet-drawer-title">按服务品类筛选 (可多选)</h2>
+              <span class="cb-drawer-subtitle">已选 {{ tempCategorySelections.length }} 种品类</span>
+            </div>
+            <button
+              type="button"
+              class="cb-sheet-drawer-close"
+              aria-label="关闭"
+              @click="showCategoryDrawer = false"
+            >✕</button>
+          </div>
+
+          <div class="cb-drawer-quick-row">
+            <button type="button" class="cb-drawer-text-btn cb-pressable" @click="selectAllCategories">全选</button>
+            <button type="button" class="cb-drawer-text-btn cb-pressable" @click="clearTempCategories">清空选择</button>
+          </div>
+
+          <div class="cb-sheet-options-list" role="listbox">
+            <template v-for="cat in appState.activeCategories" :key="cat.name">
+              <div
+                class="cb-sheet-option-item cb-pressable"
+                :class="{ 'cb-sheet-option-item--active': isCategorySelected(cat.name) }"
+                role="option"
+                tabindex="0"
+                :aria-selected="isCategorySelected(cat.name)"
+                :aria-expanded="expandedCategoryName === cat.name"
+                @click="toggleCategoryInTemp(cat.name)"
+                @keydown.enter="toggleCategoryInTemp(cat.name)"
+              >
+                <div class="cb-option-left-group">
+                  <span class="cb-checkbox-box" aria-hidden="true">
+                    <svg v-if="isCategorySelected(cat.name)" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                  </span>
+                  <span class="cb-option-name-title">{{ cat.name }}</span>
+                </div>
+                <button
+                  v-if="cat.subcategories.length > 0"
+                  type="button"
+                  class="cb-option-sub-toggle cb-pressable"
+                  @click.stop="expandCategory(cat.name)"
+                >
+                  {{ expandedCategoryName === cat.name ? '收起小类 ▴' : `选小类 (${cat.subcategories.length}) ▾` }}
+                </button>
+              </div>
+              <div
+                v-if="expandedCategoryName === cat.name && isCategorySelected(cat.name)"
+                class="cb-subcategory-grid"
+              >
+                <button
+                  v-for="sub in cat.subcategories"
+                  :key="sub.name"
+                  type="button"
+                  class="cb-subcategory-chip cb-pressable"
+                  :class="{ 'cb-subcategory-chip--active': isSubcategorySelected(cat.name, sub.name) }"
+                  @click="toggleSubcategoryInTemp(cat.name, sub.name)"
+                >
+                  {{ sub.name }}
+                </button>
+                <span class="cb-subcategory-hint">勾选小类 = 只查这些小类；全不勾 = 整个品类</span>
+              </div>
+            </template>
+          </div>
+
+          <div class="cb-sheet-actions">
+            <button
+              type="button"
+              class="cb-sheet-btn-secondary cb-pressable"
+              @click="clearTempCategories"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              class="cb-sheet-btn-primary cb-pressable"
+              @click="confirmCategoryFilter"
+            >
+              {{ tempCategorySelections.length === 0 ? '查看全部品类' : `确定 (${tempCategorySelections.length})` }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -364,7 +663,7 @@ function selectCategory(name: string | null) {
 }
 
 .cb-date-pill {
-  min-height: 42px;
+  min-height: 40px;
   padding: 0 16px;
   background: var(--md-sys-color-surface-container);
   border: none;
@@ -386,88 +685,29 @@ function selectCategory(name: string | null) {
   box-shadow: var(--md-sys-elevation-1);
 }
 
-.cb-search-trigger-btn {
-  width: 44px;
-  height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--md-sys-color-surface-container);
-  border: none;
-  border-radius: var(--md-sys-shape-corner-medium);
-  color: var(--md-sys-color-on-surface-variant);
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
-}
-
-.cb-search-trigger-btn--active {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-  box-shadow: var(--md-sys-elevation-1);
-}
-
-.cb-search-box-wrap {
-  position: relative;
-}
-
-.cb-search-input {
-  width: 100%;
-  height: 44px;
-  background: var(--md-sys-color-surface-container-low);
-  border: 1.5px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
-  padding: 0 36px 0 14px;
-  font-size: 16px;
-  color: var(--md-sys-color-on-surface);
-  outline: none;
-  box-sizing: border-box;
-}
-.cb-search-input:focus {
-  border-color: var(--md-sys-color-primary);
-  box-shadow: 0 0 0 2px var(--md-sys-color-primary-container);
-}
-
-.cb-search-clear {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: none;
-  border: none;
-  color: var(--md-sys-color-outline);
-  font-size: 15px;
-  cursor: pointer;
-}
-
-/* 查区间大按钮（同排显眼位置） */
 .cb-range-trigger-btn {
-  min-height: 42px;
+  min-height: 40px;
   padding: 0 14px;
   background: var(--md-sys-color-surface-container);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);
   font-size: 14px;
   font-weight: 700;
-  color: var(--md-sys-color-on-surface);
-  white-space: nowrap;
+  color: var(--md-sys-color-on-surface-variant);
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  box-shadow: var(--md-sys-elevation-1);
   transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
-}
-.cb-range-trigger-btn:hover {
-  background: var(--md-sys-color-surface-container-high);
 }
 
 .cb-range-trigger-btn--active {
   background: var(--md-sys-color-primary-container);
-  border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary-container);
-  box-shadow: var(--md-sys-elevation-2);
+  border-color: var(--md-sys-color-primary);
+  box-shadow: var(--md-sys-elevation-1);
 }
 
 .cb-range-btn-text {
@@ -480,110 +720,49 @@ function selectCategory(name: string | null) {
   opacity: 0.7;
 }
 
-/* ==========================================================================
-   第 2 行：纯客户选择行（通栏横向滑动，大触控气泡）
-   ========================================================================== */
-.cb-cust-full-row {
-  width: 100%;
+.cb-filter-row-actions {
   display: flex;
+  gap: 10px;
+  width: 100%;
 }
 
-.cb-cust-bubbles-scroll {
-  width: 100%;
+.cb-filter-action-chip {
+  flex: 1;
+  min-height: 42px;
+  padding: 0 14px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 2px 0;
-}
-.cb-cust-bubbles-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.cb-filter-bubble {
-  display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 14px;
-  background: var(--md-sys-color-surface-container-low);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
   font-size: 14px;
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
-}
-
-.cb-bubble-code {
-  font-family: var(--cb-font-numeric);
-  font-size: 11px;
-  font-weight: 800;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-}
-
-.cb-filter-bubble--active {
-  background: var(--md-sys-color-on-surface);
-  border-color: var(--md-sys-color-on-surface);
-  color: var(--md-sys-color-surface);
-  box-shadow: var(--md-sys-elevation-1);
-}
-.cb-filter-bubble--active .cb-bubble-code {
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-}
-
-/* 服务品类横滑药丸筛选行 */
-.cb-category-full-row {
-  width: 100%;
-  overflow: hidden;
-}
-
-.cb-category-pills-scroll {
-  width: 100%;
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 2px 0;
-}
-.cb-category-pills-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.cb-category-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 34px;
-  padding: 0 14px;
-  background: var(--md-sys-color-surface-container-low);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
-  font-size: 13px;
   font-weight: 700;
-  color: var(--md-sys-color-on-surface-variant);
-  white-space: nowrap;
+  color: var(--md-sys-color-on-surface);
   cursor: pointer;
   transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
 
-.cb-category-pill--active {
+.cb-filter-action-chip--active {
   background: var(--md-sys-color-primary-container);
   border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary-container);
   box-shadow: var(--md-sys-elevation-1);
 }
 
-/* ==========================================================================
-   自定义日期区间抽屉模态框 (M3 Modal Bottom Sheet)
-   ========================================================================== */
-.cb-date-modal-backdrop {
+.cb-action-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cb-chip-arrow {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.cb-sheet-backdrop {
   position: fixed;
   inset: 0;
   background: var(--cb-overlay);
@@ -591,79 +770,271 @@ function selectCategory(name: string | null) {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  z-index: 1000;
+  z-index: 1100;
 }
 
-.cb-date-modal-sheet {
+.cb-sheet-drawer {
   width: 100%;
-  max-width: 600px;
+  max-width: 500px;
+  max-height: 75vh;
+  max-height: 75dvh;
   background: var(--md-sys-color-surface);
   border-radius: var(--md-sys-shape-corner-extra-large) var(--md-sys-shape-corner-extra-large) 0 0;
-  padding: 12px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 18px calc(24px + env(safe-area-inset-bottom, 0));
+  display: flex;
+  flex-direction: column;
   box-shadow: var(--md-sys-elevation-4);
   box-sizing: border-box;
+  margin-bottom: var(--cb-tabbar-height, 56px);
 }
 
-.cb-date-sheet-handle {
+.m3-sheet-handle-pill {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-outline-variant);
+  margin: 0 auto 12px;
+}
+
+.cb-sheet-drawer-header {
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
+  align-items: center;
   margin-bottom: 12px;
 }
 
-.cb-date-handle-bar {
-  width: 36px;
-  height: 4px;
-  background: var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-full);
-}
-
-.cb-date-sheet-header {
+.cb-drawer-header-left {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 16px;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.cb-date-sheet-title {
+.cb-sheet-drawer-title {
   margin: 0;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 800;
   color: var(--md-sys-color-on-surface);
-  letter-spacing: -0.3px;
 }
 
-.cb-date-sheet-sub {
+.cb-drawer-subtitle {
   font-size: 12px;
   color: var(--md-sys-color-on-surface-variant);
 }
 
-.cb-date-sheet-close {
+.cb-sheet-drawer-close {
   background: var(--md-sys-color-surface-container);
   border: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  color: var(--md-sys-color-on-surface-variant);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
 }
 
-/* 常用快捷区间 */
+.cb-sheet-search-wrap {
+  margin-bottom: 10px;
+}
+
+.cb-sheet-search-field {
+  width: 100%;
+  height: 44px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  padding: 0 14px;
+  font-size: 16px;
+  box-sizing: border-box;
+  outline: none;
+  color: var(--md-sys-color-on-surface);
+}
+
+.cb-drawer-quick-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.cb-drawer-text-btn {
+  background: none;
+  border: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.cb-sheet-options-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cb-sheet-option-item {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 14px;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: var(--md-sys-elevation-1);
+  border-radius: var(--md-sys-shape-corner-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+  box-sizing: border-box;
+}
+
+.cb-sheet-option-item--active {
+  background: var(--md-sys-color-primary-container);
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.cb-option-left-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cb-checkbox-box {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 2px solid var(--md-sys-color-outline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--md-sys-color-surface);
+  flex-shrink: 0;
+}
+
+.cb-sheet-option-item--active .cb-checkbox-box {
+  background: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.cb-option-code-pill {
+  color: var(--cb-accent);
+  font-family: var(--cb-font-numeric);
+  font-size: 16px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.cb-option-name-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+
+.cb-option-fullname,
+.cb-option-sub-count {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.cb-option-sub-toggle {
+  background: none;
+  border: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+.cb-subcategory-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 14px 8px 44px;
+}
+
+.cb-subcategory-chip {
+  padding: 6px 12px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+}
+
+.cb-subcategory-chip--active {
+  background: var(--md-sys-color-secondary-container);
+  border-color: var(--md-sys-color-secondary);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.cb-subcategory-hint {
+  width: 100%;
+  font-size: 11px;
+  color: var(--md-sys-color-outline);
+}
+
+.cb-sheet-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.cb-sheet-btn-secondary,
+.cb-sheet-btn-primary {
+  height: 46px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cb-sheet-btn-secondary {
+  width: 100px;
+  background: var(--md-sys-color-surface-container);
+  border: none;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.cb-sheet-btn-primary {
+  flex: 1;
+  background: var(--md-sys-color-primary);
+  border: none;
+  color: var(--md-sys-color-on-primary);
+  box-shadow: var(--md-sys-elevation-1);
+}
+
+/* 自定义日期区间组件 */
 .cb-quick-ranges-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .cb-quick-ranges-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--md-sys-color-outline);
+  color: var(--md-sys-color-on-surface-variant);
   white-space: nowrap;
 }
 
@@ -679,38 +1050,32 @@ function selectCategory(name: string | null) {
 
 .cb-quick-range-chip {
   padding: 6px 12px;
-  background: var(--md-sys-color-surface-container-low);
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container);
+  border: none;
+  border-radius: var(--md-sys-shape-corner-small);
   font-size: 13px;
-  font-weight: 600;
-  color: var(--md-sys-color-on-surface);
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
   white-space: nowrap;
   cursor: pointer;
   transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
-.cb-quick-range-chip:hover {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-}
 
 .cb-quick-range-chip--active {
   background: var(--md-sys-color-primary-container);
-  border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary-container);
-  font-weight: 800;
 }
 
-/* 起止日期卡片网格 */
 .cb-range-pickers-grid {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .cb-picker-card {
+  flex: 1;
   background: var(--md-sys-color-surface-container-low);
   border: 1.5px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);
@@ -721,7 +1086,8 @@ function selectCategory(name: string | null) {
   cursor: pointer;
   transition: border-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
-.cb-picker-card:focus-within {
+.cb-picker-card:focus-within,
+.cb-picker-card:hover {
   border-color: var(--md-sys-color-primary);
   box-shadow: 0 0 0 2px var(--md-sys-color-primary-container);
 }
@@ -749,41 +1115,5 @@ function selectCategory(name: string | null) {
   color: var(--md-sys-color-outline);
   font-size: 16px;
   font-weight: 800;
-}
-
-/* 底部操作 */
-.cb-date-modal-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.cb-date-reset-btn {
-  height: 50px;
-  padding: 0 18px;
-  background: var(--md-sys-color-surface-container-high);
-  border: none;
-  border-radius: var(--md-sys-shape-corner-medium);
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--md-sys-color-on-surface-variant);
-  cursor: pointer;
-}
-
-.cb-date-confirm-btn {
-  flex: 1;
-  height: 50px;
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
-  border: none;
-  border-radius: var(--md-sys-shape-corner-medium);
-  font-size: 15px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: var(--md-sys-elevation-2);
-  transition: all var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
-}
-.cb-date-confirm-btn:hover {
-  background: var(--cb-accent-hover);
-  box-shadow: var(--md-sys-elevation-3);
 }
 </style>

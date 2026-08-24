@@ -38,6 +38,11 @@ import {
 } from '../services/conflictResolver'
 import type { SyncManager } from '../services/syncManager'
 import type { Subcategory, ServiceCategory } from '../db/schema/business/serviceCategories'
+import {
+  runLedgerQuery,
+  type LedgerCategorySelection,
+  type LedgerDatePreset,
+} from '../services/ledgerQuery'
 import { ChatApi, type ChatSession, type ChatSseEvent, type ToolDecision } from '../services/chatApi'
 import {
   buildAiBatchOperation,
@@ -191,11 +196,14 @@ class AppState {
   private chatDrafts = new Map<string, string>()
 
   ledgerFilters = reactive({
-    datePreset: 'today' as 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom' | 'all',
+    datePreset: 'all' as LedgerDatePreset,
     customStartDate: localToday(),
     customEndDate: localToday(),
     customerId: null as number | null,
+    customerIds: [] as number[],
     categoryName: null as string | null,
+    /** 品类层级多选：subcategoryNames 空 = 整选该大类 */
+    categorySelections: [] as LedgerCategorySelection[],
     searchKeyword: '',
   })
 
@@ -312,6 +320,8 @@ class AppState {
     const previousBySyncId = new Map(this.workOrders.map((o) => [o.syncId, o]))
     for (const o of orders) {
       const st = await getRecordSyncStatus(db, o.syncId)
+      const c = customers.find((x) => x.customerId === o.customerId)
+      const canonicalName = c?.canonicalName ?? o.customerName
       uiOrders.push({
         orderId: o.syncId,
         syncId: o.syncId,
@@ -319,7 +329,7 @@ class AppState {
         customerId: o.customerId,
         customerCode: o.customerCode,
         customerDisplayName: o.customerName,
-        customerOfficialName: o.customerName,
+        customerOfficialName: canonicalName,
         categoryName: o.serviceCategory,
         subcategoryName: o.serviceItem ?? '',
         quantity: o.quantity,
@@ -530,64 +540,32 @@ class AppState {
 
   // ---------- 查账本计算属性 ----------
 
+  // ---------- 查账本计算属性（统一走 ledgerQuery 引擎） ----------
+
   filteredOrders = computed(() => {
-    const today = localToday()
-    return this.workOrders.filter((order) => {
-      const f = this.ledgerFilters
-      if (f.datePreset === 'today' && order.orderDate !== today) return false
-      if (f.datePreset === 'yesterday') {
-        const d = new Date()
-        d.setDate(d.getDate() - 1)
-        const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        if (order.orderDate !== y) return false
-      }
-      if (f.datePreset === 'this_week') {
-        const now = new Date()
-        const day = now.getDay() || 7
-        const monday = new Date(now)
-        monday.setDate(now.getDate() - day + 1)
-        const mon = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`
-        if (order.orderDate < mon) return false
-      }
-      if (f.datePreset === 'this_month' && order.orderDate.slice(0, 7) !== today.slice(0, 7)) return false
-      if (f.datePreset === 'custom') {
-        if (f.customStartDate && order.orderDate < f.customStartDate) return false
-        if (f.customEndDate && order.orderDate > f.customEndDate) return false
-      }
-      if (f.customerId !== null && order.customerId !== f.customerId) return false
-      if (f.categoryName && order.categoryName !== f.categoryName) return false
-      if (f.searchKeyword) {
-        const kw = f.searchKeyword.trim().toLowerCase()
-        const hit =
-          order.customerCode.toLowerCase().includes(kw) ||
-          order.customerDisplayName.toLowerCase().includes(kw) ||
-          order.categoryName.toLowerCase().includes(kw) ||
-          order.subcategoryName.toLowerCase().includes(kw)
-        if (!hit) return false
-      }
-      return true
-    })
+    const f = this.ledgerFilters
+    const query = {
+      datePreset: f.datePreset,
+      customStartDate: f.customStartDate,
+      customEndDate: f.customEndDate,
+      customerIds: f.customerIds,
+      categorySelections: f.categorySelections,
+      searchKeyword: f.searchKeyword,
+    }
+    return runLedgerQuery(this.workOrders, query, this.customerEntities).orders
   })
 
   ledgerSummary = computed(() => {
-    const orders = this.filteredOrders.value
-    let totalPieces = 0
-    let totalAmountCents = 0
-    let unpricedCount = 0
-    for (const o of orders) {
-      totalPieces += o.quantity
-      if (o.unitPriceCents != null) {
-        totalAmountCents += Math.round(o.quantity * o.unitPriceCents)
-      } else {
-        unpricedCount++
-      }
+    const f = this.ledgerFilters
+    const query = {
+      datePreset: f.datePreset,
+      customStartDate: f.customStartDate,
+      customEndDate: f.customEndDate,
+      customerIds: f.customerIds,
+      categorySelections: f.categorySelections,
+      searchKeyword: f.searchKeyword,
     }
-    return {
-      totalCount: orders.length,
-      totalPieces,
-      totalAmountYuan: (totalAmountCents / 100).toFixed(2),
-      unpricedCount,
-    }
+    return runLedgerQuery(this.workOrders, query, this.customerEntities).summary
   })
 
   todayOrders = computed(() => {
