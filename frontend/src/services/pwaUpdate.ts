@@ -23,24 +23,24 @@ export function initPwaUpdater(): (reloadPage?: boolean) => Promise<void> {
       if (!registration) return
       swRegistration = registration
 
-      // 1. 启动时立即主动检查一次
-      void checkForAppUpdates()
+      // 1. 启动时静默检查一次（不自动强制重载，避免刷新循环）
+      void checkForAppUpdates({ autoReloadOnUpdate: false })
 
-      // 2. 从后台切回前台（激活）时检查更新
+      // 2. 从后台切回前台（激活）时静默检查
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
-          void checkForAppUpdates()
+          void checkForAppUpdates({ autoReloadOnUpdate: false })
         }
       })
 
-      // 3. 网络断开后恢复时检查
+      // 3. 网络断开后恢复时静默检查
       window.addEventListener('online', () => {
-        void checkForAppUpdates()
+        void checkForAppUpdates({ autoReloadOnUpdate: false })
       })
 
       // 4. 定时后台轮询（每 15 分钟一次）
       setInterval(() => {
-        void checkForAppUpdates()
+        void checkForAppUpdates({ autoReloadOnUpdate: false })
       }, 15 * 60 * 1000)
     },
     onNeedRefresh() {
@@ -49,12 +49,6 @@ export function initPwaUpdater(): (reloadPage?: boolean) => Promise<void> {
   })
 
   updateSwFn = updateSW
-
-  // 新 SW 接管控制权后自动平滑刷新页面
-  navigator.serviceWorker?.addEventListener('controllerchange', () => {
-    window.location.reload()
-  })
-
   return updateSW
 }
 
@@ -97,7 +91,7 @@ export async function checkForAppUpdates(options?: { autoReloadOnUpdate?: boolea
       // 1. 触发 Service Worker 重新下载与激活
       if (updateSwFn) {
         try {
-          await updateSwFn(true)
+          await updateSwFn(autoReload)
         } catch {
           // ignore
         }
@@ -109,11 +103,9 @@ export async function checkForAppUpdates(options?: { autoReloadOnUpdate?: boolea
         }
       }
 
-      // 2. 若配置了自动刷新，在延迟给 SW 启动更新后直接重载页面
-      if (autoReload) {
-        setTimeout(() => {
-          window.location.reload()
-        }, 500)
+      // 若未挂载 SW（如开发环境），但用户显式点了更新，直接重载一次
+      if (!swRegistration && autoReload) {
+        window.location.reload()
       }
 
       return 'updated'
