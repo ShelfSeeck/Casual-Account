@@ -1864,22 +1864,26 @@ async function handleRevert(operationId: string) {
   top: 0;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: calc(var(--cb-tabbar-height) + env(safe-area-inset-bottom, 0px));
   background: var(--cb-overlay);
   z-index: 1000;
   display: flex;
   align-items: flex-end;
+  justify-content: center;
   animation: cb-fade-in 0.2s ease-out;
 }
 
 .cb-sheet-drawer {
   width: 100%;
-  max-height: 80vh;
+  max-width: 500px;
+  max-height: 75vh;
+  max-height: 75dvh;
   background: var(--md-sys-color-surface);
-  border-radius: 20px 20px 0 0;
-  padding: 12px 18px calc(24px + env(safe-area-inset-bottom, 0px));
+  border-radius: var(--md-sys-shape-corner-extra-large) var(--md-sys-shape-corner-extra-large) 0 0;
+  padding: 12px 18px 16px;
   display: flex;
   flex-direction: column;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.12);
   box-sizing: border-box;
 }
 
@@ -1933,7 +1937,11 @@ async function handleRevert(operationId: string) {
 }
 
 .cb-sheet-options-list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1941,8 +1949,11 @@ async function handleRevert(operationId: string) {
 }
 
 .cb-sheet-option-item {
+  flex-shrink: 0;
   width: 100%;
+  min-height: 52px;
   padding: 12px 14px;
+  box-sizing: border-box;
   background: var(--md-sys-color-surface-container-low);
   border: 1.5px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium);

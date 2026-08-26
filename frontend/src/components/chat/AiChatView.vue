@@ -948,7 +948,7 @@ watch(
   padding: 12px 18px 16px;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--md-sys-elevation-4);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.12);
   box-sizing: border-box;
 }
 
