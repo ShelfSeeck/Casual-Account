@@ -10,6 +10,7 @@ import { applyTheme, getThemePreference, type ThemePreference } from '../../util
 import { mergeCategoryOrders } from '../../utils/categoryReorder'
 import { buildTime } from '../../services/buildInfo'
 import { checkForAppUpdates, isCheckingUpdate } from '../../services/pwaUpdate'
+import { isStandalone, openInstallGuide } from '../../services/installPrompt'
 import {
   getDateRule,
   setDateRule,
@@ -70,6 +71,9 @@ const buildTimeLabel = computed(() => {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 })
+
+// 安装引导入口：已安装（独立模式运行）时隐藏，避免无意义的引导项
+const showInstallEntry = ref(!isStandalone())
 
 async function handleCheckUpdate() {
   if (isCheckingUpdate.value) return
@@ -953,6 +957,31 @@ onMounted(async () => {
               <div class="md3-list-item-trailing">
                 <span v-if="isCheckingUpdate" class="md3-action-chip">检查中…</span>
                 <span v-else class="md3-list-item-trailing-arrow" aria-hidden="true">➔</span>
+              </div>
+            </button>
+
+            <div class="md3-list-divider" aria-hidden="true"></div>
+
+            <button
+              v-if="showInstallEntry"
+              type="button"
+              class="md3-list-item cb-pressable"
+              aria-label="安装到主屏幕"
+              @click="openInstallGuide"
+            >
+              <div class="md3-list-item-leading" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              </div>
+              <div class="md3-list-item-content">
+                <span class="md3-list-item-headline">安装到主屏幕</span>
+                <span class="md3-list-item-supporting">全屏独立窗口打开，离线也能记单查账</span>
+              </div>
+              <div class="md3-list-item-trailing">
+                <span class="md3-list-item-trailing-arrow" aria-hidden="true">➔</span>
               </div>
             </button>
           </div>

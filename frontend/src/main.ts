@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import Vant from 'vant'
 import 'vant/lib/index.css'
 import { initPwaUpdater } from './services/pwaUpdate'
+import { installInstallPromptListener } from './services/installPrompt'
 import './styles/design-tokens.css'
 import './style.css'
 import { initTheme } from './utils/theme'
@@ -16,6 +17,10 @@ installTouchGuards()
 
 // PWA：注册 Service Worker 并启用启动即查、切前台检查、在线恢复检查与后台轮询
 initPwaUpdater()
+
+// 安装引导：启动即捕获 Chromium 的 beforeinstallprompt（Safari 不派发此事件，
+// 由 InstallGuideSheet 手动步骤兜底）。SPA 生命周期内常驻，无需清理。
+installInstallPromptListener()
 
 // 申请持久化存储（persistent）：降低 IndexedDB 业务数据被浏览器在
 // 磁盘空间不足时自动清除的风险。best-effort 兜底，失败不阻塞启动；

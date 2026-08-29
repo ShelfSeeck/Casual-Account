@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, watch } from 'vue'
+import { computed, onMounted, nextTick, watch } from 'vue'
 import { appState } from '../state/appState'
 import TabBar from '../components/navigation/AppTabBar.vue'
 import UndoSnackbar from '../components/common/UndoSnackbar.vue'
+import InstallGuideSheet from '../components/common/InstallGuideSheet.vue'
 import WorkOrderDesk from '../components/desk/WorkOrderDesk.vue'
 import LedgerView from '../components/ledger/LedgerView.vue'
 import AiChatView from '../components/chat/AiChatView.vue'
 import SettingsView from '../components/settings/SettingsView.vue'
 import type { AuthStore } from '../services/authStore'
+import { openInstallGuide, shouldAutoShowInstallGuide } from '../services/installPrompt'
 
 const props = defineProps<{ store?: Pick<AuthStore, 'logout'> }>()
 
@@ -31,6 +33,12 @@ watch(
     })
   },
 )
+
+// 登录进入主界面后自动引导一次安装（未安装且未关闭过引导）；
+// 手动入口在设置页「关于」。已安装/已关闭均不再打扰。
+onMounted(() => {
+  if (shouldAutoShowInstallGuide()) openInstallGuide()
+})
 </script>
 
 <template>
@@ -44,6 +52,9 @@ watch(
 
     <!-- 全局 5 秒即时撤回浮条 -->
     <UndoSnackbar />
+
+    <!-- 安装到主屏幕引导（底部弹层，设置页「关于」可再次打开） -->
+    <InstallGuideSheet />
 
     <!-- 底部 4-Tab 导航 -->
     <TabBar />
